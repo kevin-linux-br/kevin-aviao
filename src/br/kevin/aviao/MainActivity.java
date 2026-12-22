@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -212,6 +213,11 @@ public class MainActivity extends Activity {
     LocationListener ouvintePosicao = null;
     int raioKm = 50;
     boolean pausado = false, buscando = false, exemplo = false;
+    // Troca de raio/centro durante uma busca: o resultado velho é
+    // descartado (geração) e uma busca nova fica pendente, em vez de
+    // mostrar avião do raio antigo fora do círculo até o próximo ciclo.
+    boolean buscaPendente = false;
+    int geracaoBusca = 0;
     boolean openSkyFalhou = false;
     long openSkyFalhouEm = 0;
     long ultimaBuscaEm = 0;
@@ -314,7 +320,7 @@ public class MainActivity extends Activity {
         LinearLayout l2 = linha();
         for (int r : new int[]{25, 50, 100, 150}) {
             final int rr = r;
-            l2.addView(botao(r + " km", v -> { raioKm = rr; exemplo = false; if (temPosicao) buscar(); else pedirLocalizacao("Toque em 📍 Minha posição para começar a ver os aviões perto de você."); }));
+            l2.addView(botao(r + " km", v -> trocarRaio(rr)));
         }
         raiz.addView(l2);
 
@@ -421,14 +427,58 @@ public class MainActivity extends Activity {
         setTextoSeMudou(listaTitulo, "Aviões por perto (" + avioes.size() + ")");
     }
 
-    void buscar() {
+    // Trocar o raio redesenha o mapa na hora com a escala nova. Sem
+    // filtrar, avião do raio antigo aparece fora do círculo até a busca
+    // nova voltar — e ela podia nem sair (busca em andamento ou trava
+    // de 4 s), só no ciclo de 10 s. Então: filtra já, invalida o
+    // resultado em andamento e força a busca do raio novo.
+    void trocarRaio(int novoRaio) {
+        raioKm = novoRaio;
+        exemplo = false;
+        geracaoBusca++;
+        filtrarForaDoRaio();
+        desenharLista();
+        mapa.invalidate();
+        mostrarDetalhe();
+        if (temPosicao) {
+            atualizarStatus();
+            buscar(true);
+        } else {
+            pedirLocalizacao("Toque em 📍 Minha posição para começar a ver os aviões perto de você.");
+        }
+    }
+
+    // Tira da tela quem já está fora do raio atual (pela posição
+    // mostrada, que anda entre uma busca e outra).
+    void filtrarForaDoRaio() {
+        if (!temPosicao) return;
+        Iterator<Aviao> it = avioes.iterator();
+        while (it.hasNext()) {
+            Aviao a = it.next();
+            double[] agora = a.latLonAgora();
+            a.distKm = distanciaKm(centroLat, centroLon, agora[0], agora[1]);
+            if (a.distKm > raioKm) {
+                it.remove();
+                if (a == selecionado) selecionado = null;
+            }
+        }
+    }
+
+    void buscar() { buscar(false); }
+
+    void buscar(boolean forcar) {
         if (!temPosicao) {
             pedirLocalizacao("Toque em 📍 Minha posição para começar a ver os aviões perto de você.");
             return;
         }
-        if (buscando) return;
+        if (buscando) {
+            // Não perde o pedido: quando a busca atual terminar, busca
+            // de novo já com o raio/centro novo.
+            if (forcar) buscaPendente = true;
+            return;
+        }
         long agoraMs = System.currentTimeMillis();
-        if (agoraMs - ultimaBuscaEm < 4000) return; // sem martelar a fonte
+        if (!forcar && agoraMs - ultimaBuscaEm < 4000) return; // sem martelar a fonte
         ultimaBuscaEm = agoraMs;
         buscando = true;
         // Atualização periódica não troca o texto do topo: é isso que
@@ -436,6 +486,7 @@ public class MainActivity extends Activity {
         if (avioes.isEmpty()) atualizarStatus();
         final double clat = centroLat, clon = centroLon;
         final int raio = raioKm;
+        final int geracao = geracaoBusca;
         exec.execute(() -> {
             List<Aviao> achados = null;
             String f = "", erro = "";
@@ -459,6 +510,13 @@ public class MainActivity extends Activity {
             final String ff = f, ee = erro;
             handler.post(() -> {
                 buscando = false;
+                if (geracao != geracaoBusca) {
+                    // Raio ou centro mudou no meio: este resultado é do
+                    // raio antigo, não entra na tela. Busca o novo já.
+                    buscaPendente = false;
+                    buscar(true);
+                    return;
+                }
                 if (fim != null) {
                     String chaveSel = selecionado != null ? selecionado.chave() : null;
                     List<Aviao> mesclados = mesclarAvioes(fim);
@@ -474,6 +532,10 @@ public class MainActivity extends Activity {
                 mapa.invalidate();
                 atualizarStatus();
                 mostrarDetalhe();
+                if (buscaPendente) {
+                    buscaPendente = false;
+                    buscar(true);
+                }
             });
         });
     }
@@ -513,7 +575,7 @@ public class MainActivity extends Activity {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(timeoutMs);
         c.setReadTimeout(timeoutMs);
-        c.setRequestProperty("User-Agent", "KevinAviao/2.1 (Android)");
+        c.setRequestProperty("User-Agent", "KevinAviao/2.2 (Android)");
         c.setRequestProperty("Accept", "application/json");
         RespostaHttp resp = new RespostaHttp();
         try {
@@ -1652,8 +1714,10 @@ public class MainActivity extends Activity {
         centroLat = l.getLatitude(); centroLon = l.getLongitude();
         centroNome = "minha posição";
         exemplo = false;
+        geracaoBusca++;
+        filtrarForaDoRaio();
         Toast.makeText(this, "Centro do mapa: sua posição (não fica salva).", Toast.LENGTH_SHORT).show();
-        buscar();
+        buscar(true);
     }
 
     class MapaView extends View {
@@ -1707,8 +1771,10 @@ public class MainActivity extends Activity {
 
             for (Aviao a : avioes) {
                 float[] pos = xy(a, cx, cy, escala);
-                if (pos[0] < -dp(20) || pos[0] > getWidth() + dp(20)
-                        || pos[1] < -dp(20) || pos[1] > getHeight() + dp(20)) continue;
+                // Nunca desenha fora do círculo do raio: avião que saiu
+                // do raio andando entre buscas (ou dado de raio antigo)
+                // some do mapa em vez de ficar flutuando fora.
+                if (Math.hypot(pos[0] - cx, pos[1] - cy) > raioPx) continue;
                 boolean sel = a == selecionado;
                 c.save();
                 c.translate(pos[0], pos[1]);
@@ -1738,8 +1804,10 @@ public class MainActivity extends Activity {
                 float cx = getWidth() / 2f, cy = getHeight() / 2f;
                 float escala = (Math.min(cx, cy) - dp(18)) / Math.max(1, raioKm);
                 Aviao perto = null; double melhor = dp(36);
+                float raioPx = Math.min(cx, cy) - dp(18);
                 for (Aviao a : avioes) {
                     float[] pos = xy(a, cx, cy, escala);
+                    if (Math.hypot(pos[0] - cx, pos[1] - cy) > raioPx) continue;
                     double d = Math.hypot(pos[0] - e.getX(), pos[1] - e.getY());
                     if (d < melhor) { melhor = d; perto = a; }
                 }

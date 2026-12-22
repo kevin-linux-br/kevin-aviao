@@ -100,7 +100,7 @@ chamado Muse. O Kevin escreveu o código; o dono do projeto testou
 tudo no celular de verdade, disse o que estava confuso, o que tinha
 quebrado e o que ele queria diferente — e o Kevin corrigia. Foi
 versão após versão, um orientando e o outro construindo, até chegar
-nesta 2.1 que você pode baixar.
+nesta 2.2 que você pode baixar.
 
 Ninguém aqui finge ser programador. Contamos a história do jeito que
 ela aconteceu porque é verdade — e porque ela pode animar outras
