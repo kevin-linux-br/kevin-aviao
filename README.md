@@ -7,6 +7,14 @@ fonte pública tem a rota — de onde o voo saiu e para onde ele vai.
 É um aplicativo pequeno e direto, feito para curiosidade: ouviu um avião
 passando, abre o Kevin Avião e descobre quem é.
 
+## Telas
+
+| Tela inicial | Aviões ao vivo no mapa |
+|---|---|
+| <img src="https://github.com/user-attachments/assets/78527b77-0d02-4751-8806-b9a56d8695ab" alt="Tela inicial do Kevin Avião, pedindo para tocar em Minha posição" width="260"> | <img src="https://github.com/user-attachments/assets/0570c5d8-d415-4a3c-a7d8-9e0214d21cc2" alt="Aviões ao vivo no mapa do Kevin Avião num raio de 50 km" width="260"> |
+| **Detalhes do voo** | **Raio maior e lista** |
+| <img src="https://github.com/user-attachments/assets/621fc50a-607c-4ee4-8e34-ad5786fc6a8a" alt="Detalhes de um voo da Gol com origem, destino, altura e velocidade em português simples" width="260"> | <img src="https://github.com/user-attachments/assets/225c894a-cc7e-414c-a76b-97ee14043e3e" alt="Mapa do Kevin Avião num raio de 100 km com a lista de aviões por perto" width="260"> |
+
 ## Como funciona
 
 - Nada aparece até você apertar **📍 Minha posição**. Aí o aplicativo pede a
