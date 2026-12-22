@@ -59,7 +59,7 @@ Detalhes em [FONTES-E-LICENCAS.md](FONTES-E-LICENCAS.md).
 
 ## Instalar
 
-Baixe o APK da página de *Releases* do repositório (quando publicado) e abra
+Baixe o APK da página de *Releases* do repositório e abra
 no Android. Como é um aplicativo fora da Play Store, o Android vai pedir para
 permitir a instalação a partir do navegador ou gerenciador de arquivos usado.
 
@@ -85,6 +85,28 @@ KEYSTORE_PASS='senha-da-chave' \
 ```
 
 A chave privada e as senhas nunca ficam no repositório.
+
+## A história, sem maquiagem
+
+O dono deste projeto não sabe programar. Não tem noção nenhuma de
+código — e mesmo assim este projeto existe. Foi assim:
+
+A **ideia foi dele**: ouvir um avião passando e conseguir descobrir,
+no celular e em português simples, quem é aquele avião, de onde ele
+saiu e para onde ele vai, sem propaganda e sem código confuso.
+
+A **construção foi em parceria com o Kevin**, um assistente de IA
+chamado Muse. O Kevin escreveu o código; o dono do projeto testou
+tudo no celular de verdade, disse o que estava confuso, o que tinha
+quebrado e o que ele queria diferente — e o Kevin corrigia. Foi
+versão após versão, um orientando e o outro construindo, até chegar
+nesta 2.1 que você pode baixar.
+
+Ninguém aqui finge ser programador. Contamos a história do jeito que
+ela aconteceu porque é verdade — e porque ela pode animar outras
+pessoas: hoje dá para tirar uma ideia do papel mesmo sem saber
+programar, testar com as próprias mãos e depois abrir o projeto para
+a comunidade melhorar junto.
 
 ## Licença
 
