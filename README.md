@@ -11,9 +11,9 @@ passando, abre o Kevin Avião e descobre quem é.
 
 | Aviões ao vivo no mapa | Detalhes do voo |
 |---|---|
-| <img src="docs/telas/tela-principal.svg" alt="Tela principal do Kevin Avião 2.7 com aviões ao vivo num raio de 50 km, dado novo a cada 10 segundos e Girar comigo ligado" width="260"> | <img src="docs/telas/detalhe-guarulhos-salvador.svg" alt="Detalhes de um voo da LATAM de Guarulhos para Salvador, com altura e velocidade em português simples" width="260"> |
+| <img src="docs/telas/tela-principal.svg" alt="Tela principal do Kevin Avião 2.7 com aviões ao vivo num raio de 50 km, dado novo a cada 10 segundos e Girar comigo ligado" width="260" height="578"> | <img src="docs/telas/detalhe-guarulhos-salvador.svg" alt="Detalhes de um voo da LATAM de Guarulhos para Salvador, com altura e velocidade em português simples" width="260" height="578"> |
 | **Outro voo detalhado** | **Lista de aviões por perto** |
-| <img src="docs/telas/detalhe-viracopos-belo-horizonte.svg" alt="Detalhes de um voo da Azul de Viracopos para Belo Horizonte, com altura e velocidade em português simples" width="260"> | <img src="docs/telas/lista-avioes-por-perto.svg" alt="Lista de aviões por perto no Kevin Avião, com companhia, modelo, distância, altura, velocidade e rota em português simples" width="260"> |
+| <img src="docs/telas/detalhe-viracopos-belo-horizonte.svg" alt="Detalhes de um voo da Azul de Viracopos para Belo Horizonte, com altura e velocidade em português simples" width="260" height="578"> | <img src="docs/telas/lista-avioes-por-perto.svg" alt="Lista de aviões por perto no Kevin Avião, com companhia, modelo, distância, altura, velocidade e rota em português simples" width="260" height="578"> |
 
 ## Como funciona
 
