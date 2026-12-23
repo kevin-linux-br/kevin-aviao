@@ -3,12 +3,17 @@ package br.kevin.aviao;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -17,8 +22,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -60,6 +67,21 @@ public class MainActivity extends Activity {
     static final int ROTA_ACHADA = 2;
     static final int ROTA_NAO_ACHADA = 3;
     static final int ROTA_ERRO = 4;
+
+    static final int BUSCA_CICLO = 0;   // a cada 15 s, respeita espera
+    static final long CICLO_BUSCA_MS = 15000;
+    // Três fontes públicas sem chave, em rotação: cada ciclo usa a
+    // próxima, então cada fonte só é chamada a cada ~45 s e o limite
+    // gratuito de cada uma dura muito mais (rede com IP compartilhado
+    // estoura limite rápido se martelar uma fonte só).
+    static final int FONTE_OPENSKY = 0;
+    static final int FONTE_ADSB_LOL = 1;
+    static final int FONTE_ADSB_FI = 2;
+    static final String[] NOME_FONTE = {"OpenSky", "adsb.lol", "adsb.fi"};
+    static final long[] PAUSA_FONTE_MS = {90000, 45000, 45000};
+    static final int BUSCA_FORCAR = 1;  // raio/posição novos, agrupado
+    static final int BUSCA_RETRY = 2;   // tentativa marcada após falha
+    static final int BUSCA_MANUAL = 3;  // botão Atualizar, imediato
 
     static class Aviao {
         // Congela a estimativa quando a pessoa pausa ou o app sai da tela,
@@ -218,11 +240,55 @@ public class MainActivity extends Activity {
     // mostrar avião do raio antigo fora do círculo até o próximo ciclo.
     boolean buscaPendente = false;
     int geracaoBusca = 0;
-    boolean openSkyFalhou = false;
-    long openSkyFalhouEm = 0;
-    long ultimaBuscaEm = 0;
-    String fonte = "—", ultimoErro = "";
+    // Última busca BOA: é ela que manda no horário/fonte do status.
+    // Busca falha nunca avança esse horário nem finge dado novo.
+    long ultimaBuscaBoaEm = 0;
+    String fonteUltimaBoa = "—";
+    int raioUltimaBoa = -1;
+    // Falha de fonte gratuita: espera crescente e nova tentativa sozinho,
+    // sem martelar. Cada fonte tem sua própria pausa após falhar; a
+    // tentativa seguinte alterna para a outra quando ela estiver livre.
+    int falhasSeguidas = 0;
+    long proximaTentativaEm = 0;
+    long ultimaTentativaEm = 0;
+    final long[] fonteFalhouEm = new long[3];
+    int proximaFonte = FONTE_OPENSKY; // rotação: próxima a tentar primeiro
+    volatile long ultimaChamadaAdsbFiEm = 0; // adsb.fi: no máximo 1 pedido/s
+    String ultimoErro = "";
     Aviao selecionado = null;
+
+    // “Girar comigo” (ligado ao abrir na primeira vez): a bússola gira o
+    // mapa junto com o corpo, então avião na frente aparece em cima.
+    // Desligado no botão, o mapa fica com o Norte pra cima. Só a escolha
+    // ligado/desligado fica salva no aparelho; direção e posição, nunca.
+    static final String PREFS = "kevin-aviao";
+    static final String PREF_GIRAR_COMIGO = "girar_comigo";
+    SensorManager sensorManager = null;
+    Sensor sensorRotacao = null, sensorMagnetico = null, sensorAcelerometro = null;
+    boolean girarComigo = false, bussolaRegistrada = false, temAzimute = false;
+    double azimuteSuave = 0; // direção pra onde a pessoa está virada, em graus
+    float[] valoresGravidade = null, valoresGeomagneticos = null;
+    final SensorEventListener ouvinteBussola = new SensorEventListener() {
+        public void onSensorChanged(SensorEvent e) {
+            if (!girarComigo) return;
+            float[] matriz = new float[9];
+            boolean ok = false;
+            if (e.sensor.getType() == Sensor.TYPE_ROTATION_VECTOR) {
+                SensorManager.getRotationMatrixFromVector(matriz, e.values);
+                ok = true;
+            } else if (e.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
+                valoresGravidade = e.values.clone();
+            } else if (e.sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) {
+                valoresGeomagneticos = e.values.clone();
+            }
+            if (!ok && valoresGravidade != null && valoresGeomagneticos != null) {
+                ok = SensorManager.getRotationMatrix(
+                        matriz, null, valoresGravidade, valoresGeomagneticos);
+            }
+            if (ok) atualizarAzimute(azimuteDaMatriz(matriz));
+        }
+        public void onAccuracyChanged(Sensor sensor, int precisao) {}
+    };
 
     TextView status, detalhe, listaTitulo;
     LinearLayout lista;
@@ -230,7 +296,7 @@ public class MainActivity extends Activity {
     TextView cartaoVazio = null;
     int tiquesLista = 0;
     MapaView mapa;
-    Button btnPausar, btnBuscarVoo;
+    Button btnPausar, btnBuscarVoo, btnGirar;
     final Handler handler = new Handler(Looper.getMainLooper());
     final ExecutorService exec = Executors.newSingleThreadExecutor();
     final ExecutorService rotaExec = Executors.newFixedThreadPool(3);
@@ -240,7 +306,15 @@ public class MainActivity extends Activity {
     final Runnable tiqueDetalhe = new Runnable() {
         public void run() {
             if (!pausado && temPosicao) {
-                if (selecionado != null) mostrarDetalhe();
+                // Contagem, lista e mapa contam a mesma história: quem
+                // saiu do raio andando entre buscas sai da lista também,
+                // em vez de continuar contado mas invisível no mapa.
+                if (sincronizarAvioesComRaio()) {
+                    desenharLista();
+                    atualizarStatus();
+                    mostrarDetalhe();
+                    mapa.invalidate();
+                } else if (selecionado != null) mostrarDetalhe();
                 // Distância da lista acompanha o movimento uma vez por
                 // segundo, só trocando o texto dos cartões que já existem.
                 if (++tiquesLista >= 4) { tiquesLista = 0; atualizarTextosLista(); }
@@ -251,7 +325,20 @@ public class MainActivity extends Activity {
     final Runnable ciclo = new Runnable() {
         public void run() {
             if (!pausado && !exemplo && temPosicao) buscar();
-            handler.postDelayed(this, 10000);
+            handler.postDelayed(this, CICLO_BUSCA_MS);
+        }
+    };
+    // Nova tentativa após falha, na hora marcada pela espera crescente.
+    final Runnable tentativaAutomatica = new Runnable() {
+        public void run() {
+            if (!pausado && !exemplo && temPosicao) buscarInterno(BUSCA_RETRY);
+        }
+    };
+    // Pedidos agrupados (troca rápida de raio / trava curta entre
+    // tentativas): só o último raio pedido é buscado, uma vez só.
+    final Runnable buscaAgrupada = new Runnable() {
+        public void run() {
+            if (!pausado && !exemplo && temPosicao) buscarInterno(BUSCA_FORCAR);
         }
     };
 
@@ -288,6 +375,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // Sem escolha salva, abre girando (mais intuitivo pra caçar o
+        // avião). Com escolha salva, respeita a última da pessoa.
+        girarComigo = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getBoolean(PREF_GIRAR_COMIGO, true);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.parseColor("#081426"));
         LinearLayout raiz = new LinearLayout(this);
@@ -304,7 +395,7 @@ public class MainActivity extends Activity {
         raiz.addView(status);
 
         LinearLayout l1 = linha();
-        l1.addView(botao("🔄 Atualizar", v -> { exemplo = false; if (temPosicao) buscar(); else minhaPosicao(); }));
+        l1.addView(botao("🔄 Atualizar", v -> { exemplo = false; if (temPosicao) buscarInterno(BUSCA_MANUAL); else minhaPosicao(); }));
         btnPausar = botao("⏸ Pausar", v -> {
             pausado = !pausado;
             Aviao.movimentoPausado = pausado;
@@ -326,6 +417,9 @@ public class MainActivity extends Activity {
 
         LinearLayout l3 = linha();
         l3.addView(botao("📍 Minha posição", v -> minhaPosicao()));
+        btnGirar = botao("🧭 Girar comigo: desligado", v -> alternarGirarComigo());
+        atualizarBotaoGirar();
+        l3.addView(btnGirar);
         raiz.addView(l3);
 
         mapa = new MapaView();
@@ -334,7 +428,7 @@ public class MainActivity extends Activity {
         mp.setMargins(0, dp(10), 0, dp(6));
         mapa.setLayoutParams(mp);
         raiz.addView(mapa);
-        raiz.addView(texto("Toque num avião do mapa ou da lista pra ver os detalhes. O triângulo aponta pra onde ele está voando.",
+        raiz.addView(texto("Toque num avião do mapa ou da lista pra ver os detalhes; toque de novo no mesmo avião pra desmarcar. O triângulo aponta pra onde ele está voando. Com “Girar comigo” ligado, vire o corpo: avião na sua frente aparece em cima do mapa.",
                 12, Color.parseColor("#94A3B8"), false));
 
         detalhe = texto("", 15, Color.parseColor("#FEF9C3"), false);
@@ -357,70 +451,262 @@ public class MainActivity extends Activity {
 
         TextView como = texto("\nComo funciona e limites\n\n"
                 + "• Os dados vêm de receptores ADS-B: o próprio avião transmite posição, altura e velocidade, e voluntários captam esse sinal.\n"
-                + "• Fonte principal: OpenSky Network (pública, sem chave). Se ela não responder, o app usa a adsb.lol, também pública e sem chave.\n"
+                + "• Fontes de aviões ao vivo, públicas e sem chave, em rotação: OpenSky Network (https://opensky-network.org), adsb.lol (https://adsb.lol) e adsb.fi (https://adsb.fi). Se uma não responder ou estiver no limite, o app tenta a próxima sozinho. Dados da adsb.fi para uso pessoal, sem fins comerciais, com crédito à adsb.fi.\n"
                 + "• O avião não transmite origem nem destino. O “saiu de / indo pra” vem de tabela pública pelo número do voo (VRS standing data via adsb.lol; se não tiver, adsbdb), sem chave. É rota provável pelo número do voo.\n"
                 + "• Se a fonte pública não tiver a rota, toque num avião e use “Buscar voo na internet”. A busca só abre quando você toca e leva só o número do voo ou a matrícula, sem sua localização.\n"
-                + "• Busca dado novo a cada 10 segundos (ritmo seguro pra fonte pública, sem abusar). Entre uma busca e outra, o avião anda continuamente no mapa pela velocidade e pelo rumo que ele transmitiu — é estimativa, e quando o dado novo chega a posição desliza até a correção, sem pular. Precisa de internet.\n"
+                + "• Busca dado novo a cada 15 segundos, revezando as três fontes (cada uma só é chamada a cada 45 segundos, pra não estourar o limite gratuito, ainda mais em rede com IP compartilhado). Se a fonte falhar, o app avisa, mantém o último dado bom com o horário dele e tenta de novo sozinho esperando cada vez mais um pouco, alternando a fonte; falha de busca nunca é mostrada como “nenhum avião”. Entre uma busca e outra, o avião anda continuamente no mapa pela velocidade e pelo rumo que ele transmitiu — é estimativa, e quando o dado novo chega a posição desliza até a correção, sem pular. Precisa de internet.\n"
                 + "• Nem todo avião aparece: avião pequeno, helicóptero ou quem está sem transmissor pode não entrar. Pode ter alguns segundos de atraso.\n"
                 + "• Altura e velocidade são as que o avião transmite; distância é calculada a partir do centro do mapa.\n"
                 + "• Nada aparece até você tocar em “Minha posição”. Aí o app pede sua localização e mostra os aviões perto de você. Ela não fica salva; só o centro da busca é enviado à fonte de dados, igual a qualquer mapa. Sem permissão ou sem GPS, ele não inventa uma cidade: pede a localização de novo.\n"
+                + "• “Girar comigo” começa ligado, pra avião na sua frente aparecer em cima do mapa. Se preferir o mapa parado com o Norte pra cima, toque no botão pra desligar; o app lembra da sua última escolha. A bússola é usada só para girar o mapa junto com você: essa direção não é salva nem enviada, só a escolha ligado/desligado fica guardada no aparelho. Sem bússola no aparelho, ele avisa e o mapa continua com o Norte pra cima.\n"
                 + "• É pra curiosidade. Não serve pra navegação nem segurança de voo.",
                 13, Color.parseColor("#CBD5E1"), false);
         raiz.addView(como);
         raiz.addView(texto("\nKevin Avião", 12, Color.parseColor("#64748B"), false));
 
         setContentView(scroll);
+        // Abre girando (padrão ou última escolha). Sem bússola, avisa em
+        // português simples e mantém o Norte pra cima, sem travar.
+        if (girarComigo) ligarGirarComigo(false);
+        atualizarBotaoGirar();
         desenharLista();
         mapa.invalidate();
         pedirLocalizacao("Toque em 📍 Minha posição para começar a ver os aviões perto de você.");
-        handler.postDelayed(ciclo, 10000);
+        handler.postDelayed(ciclo, CICLO_BUSCA_MS);
         handler.postDelayed(tiqueDetalhe, 250);
     }
 
     @Override protected void onPause() {
         super.onPause();
+        desregistrarBussola();
         Aviao.movimentoPausado = true;
         handler.removeCallbacks(ciclo); // sem buscar dado com o app escondido
         handler.removeCallbacks(tiqueDetalhe);
+        handler.removeCallbacks(tentativaAutomatica);
+        handler.removeCallbacks(buscaAgrupada);
     }
     @Override protected void onResume() {
         super.onResume();
+        if (girarComigo) registrarBussola();
         Aviao.movimentoPausado = pausado;
         handler.removeCallbacks(ciclo);
         handler.removeCallbacks(tiqueDetalhe);
-        handler.postDelayed(ciclo, 10000);
+        handler.postDelayed(ciclo, CICLO_BUSCA_MS);
         handler.postDelayed(tiqueDetalhe, 250);
-        if (temPosicao && !pausado && !exemplo) buscar();
+        if (temPosicao && !pausado && !exemplo) {
+            if (falhasSeguidas > 0) reagendarTentativa();
+            else buscar();
+        }
         if (mapa != null) mapa.invalidate();
     }
     @Override protected void onDestroy() {
+        desregistrarBussola();
         handler.removeCallbacks(ciclo);
         handler.removeCallbacks(tiqueDetalhe);
+        handler.removeCallbacks(tentativaAutomatica);
+        handler.removeCallbacks(buscaAgrupada);
         exec.shutdownNow();
         rotaExec.shutdownNow();
         super.onDestroy();
+    }
+
+    boolean prepararBussola() {
+        if (sensorManager == null)
+            sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
+        if (sensorManager == null) return false;
+        if (sensorRotacao == null)
+            sensorRotacao = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+        if (sensorRotacao != null) return true;
+        if (sensorMagnetico == null)
+            sensorMagnetico = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
+        if (sensorAcelerometro == null)
+            sensorAcelerometro = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        return sensorMagnetico != null && sensorAcelerometro != null;
+    }
+    void registrarBussola() {
+        if (bussolaRegistrada || !prepararBussola()) return;
+        boolean registrou = false;
+        if (sensorRotacao != null) {
+            registrou = sensorManager.registerListener(
+                    ouvinteBussola, sensorRotacao, SensorManager.SENSOR_DELAY_UI);
+        } else {
+            boolean mag = sensorManager.registerListener(
+                    ouvinteBussola, sensorMagnetico, SensorManager.SENSOR_DELAY_UI);
+            boolean acc = sensorManager.registerListener(
+                    ouvinteBussola, sensorAcelerometro, SensorManager.SENSOR_DELAY_UI);
+            registrou = mag && acc;
+            if (!registrou) sensorManager.unregisterListener(ouvinteBussola);
+        }
+        bussolaRegistrada = registrou;
+    }
+    void desregistrarBussola() {
+        if (sensorManager != null && bussolaRegistrada)
+            sensorManager.unregisterListener(ouvinteBussola);
+        bussolaRegistrada = false;
+    }
+    void atualizarBotaoGirar() {
+        if (btnGirar == null) return;
+        btnGirar.setText(girarComigo ? "🧭 Girar comigo: ligado" : "🧭 Girar comigo: desligado");
+        btnGirar.setBackgroundColor(Color.parseColor(girarComigo ? "#047857" : "#1D4ED8"));
+        btnGirar.setContentDescription(girarComigo
+                ? "Girar comigo ligado. Toque para voltar o Norte pra cima."
+                : "Girar comigo desligado. Toque para o mapa girar junto com você.");
+    }
+    void salvarEscolhaGirar() {
+        // Só a escolha ligado/desligado, nada de posição nem direção.
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean(PREF_GIRAR_COMIGO, girarComigo).apply();
+    }
+    // Liga o giro de verdade. Sem bússola ou sem conseguir registrar,
+    // avisa e volta pro Norte pra cima, sem travar. Retorna se ligou.
+    boolean ligarGirarComigo(boolean avisarSucesso) {
+        if (!prepararBussola()) {
+            girarComigo = false;
+            temAzimute = false;
+            // Sem bússola no aparelho, guarda desligado pra não avisar
+            // de novo a cada abertura.
+            salvarEscolhaGirar();
+            Toast.makeText(this,
+                    "Este aparelho não tem bússola, então o mapa continua com o Norte pra cima.",
+                    Toast.LENGTH_LONG).show();
+            atualizarBotaoGirar();
+            return false;
+        }
+        girarComigo = true;
+        temAzimute = false;
+        valoresGravidade = null;
+        valoresGeomagneticos = null;
+        registrarBussola();
+        if (!bussolaRegistrada) {
+            girarComigo = false;
+            Toast.makeText(this,
+                    "Não consegui ligar a bússola agora. O mapa continua com o Norte pra cima.",
+                    Toast.LENGTH_LONG).show();
+            atualizarBotaoGirar();
+            return false;
+        }
+        if (avisarSucesso) Toast.makeText(this,
+                "Girar comigo ligado: vire o corpo e o mapa gira junto. Avião na frente fica em cima.",
+                Toast.LENGTH_LONG).show();
+        atualizarBotaoGirar();
+        return true;
+    }
+    void alternarGirarComigo() {
+        if (!girarComigo) {
+            // Só salva a escolha se o giro ligou de verdade.
+            if (ligarGirarComigo(true)) salvarEscolhaGirar();
+        } else {
+            girarComigo = false;
+            temAzimute = false;
+            desregistrarBussola();
+            salvarEscolhaGirar();
+            Toast.makeText(this, "Girar comigo desligado: Norte pra cima de novo.",
+                    Toast.LENGTH_SHORT).show();
+            atualizarBotaoGirar();
+        }
+        if (mapa != null) mapa.invalidate();
+    }
+    // Direção pra onde a pessoa está virada, a partir da matriz de rotação.
+    // Com o celular mais deitado, manda o topo da tela; com ele mais em pé,
+    // manda a direção pra onde a tela está apontando. Misturar os dois pela
+    // força horizontal de cada um evita o salto quando a pessoa inclina.
+    double azimuteDaMatriz(float[] matrizOriginal) {
+        float[] matriz = matrizOriginal;
+        try {
+            Display tela = getWindowManager().getDefaultDisplay();
+            int giroTela = tela == null ? Surface.ROTATION_0 : tela.getRotation();
+            int eixoX = SensorManager.AXIS_X, eixoY = SensorManager.AXIS_Y;
+            if (giroTela == Surface.ROTATION_90) {
+                eixoX = SensorManager.AXIS_Y; eixoY = SensorManager.AXIS_MINUS_X;
+            } else if (giroTela == Surface.ROTATION_180) {
+                eixoX = SensorManager.AXIS_MINUS_X; eixoY = SensorManager.AXIS_MINUS_Y;
+            } else if (giroTela == Surface.ROTATION_270) {
+                eixoX = SensorManager.AXIS_MINUS_Y; eixoY = SensorManager.AXIS_X;
+            }
+            if (giroTela != Surface.ROTATION_0) {
+                float[] remapeada = new float[9];
+                if (SensorManager.remapCoordinateSystem(matrizOriginal, eixoX, eixoY, remapeada))
+                    matriz = remapeada;
+            }
+        } catch (Exception ignored) {}
+        // Colunas da matriz: eixos da tela no mundo (leste, norte, cima).
+        double topoLeste = matriz[1], topoNorte = matriz[4];
+        double frenteLeste = -matriz[2], frenteNorte = -matriz[5];
+        double pesoTopo = topoLeste * topoLeste + topoNorte * topoNorte;
+        double pesoFrente = frenteLeste * frenteLeste + frenteNorte * frenteNorte;
+        double leste = topoLeste * pesoTopo + frenteLeste * pesoFrente;
+        double norte = topoNorte * pesoTopo + frenteNorte * pesoFrente;
+        if (Math.hypot(leste, norte) < 0.0001) return azimuteSuave;
+        return (Math.toDegrees(Math.atan2(leste, norte)) + 360) % 360;
+    }
+    void atualizarAzimute(double novo) {
+        novo = (novo % 360 + 360) % 360;
+        if (!temAzimute) {
+            azimuteSuave = novo;
+            temAzimute = true;
+            if (mapa != null) mapa.invalidate();
+            return;
+        }
+        double diferenca = ((novo - azimuteSuave + 540) % 360) - 180;
+        if (Math.abs(diferenca) < 1.0) return; // zona morta: parado não treme
+        double alpha = Math.abs(diferenca) > 60 ? 0.45 : 0.22;
+        azimuteSuave = (azimuteSuave + diferenca * alpha + 360) % 360;
+        if (mapa != null) mapa.invalidate();
+    }
+    double giroMapaGraus() {
+        return girarComigo && temAzimute ? azimuteSuave : 0;
     }
 
     void pedirLocalizacao(String msg) {
         setTextoSeMudou(status, "📍 " + msg);
         setTextoSeMudou(listaTitulo, "Aviões por perto");
     }
+    String horaDe(long ms) {
+        return new SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                .format(new Date(ms));
+    }
     void atualizarStatus() {
         if (!temPosicao && !exemplo) {
-            pedirLocalizacao("Toque em 📍 Minha posição para começar a ver os aviões perto de você.");
+            pedirLocalizacao("Toque em \uD83D\uDCCD Minha posição para começar a ver os aviões perto de você.");
             return;
         }
-        String hora = new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date());
+        sincronizarAvioesComRaio();
         String s;
-        if (exemplo) s = "👀 Exemplo fictício — toque em Atualizar pra ver ao vivo";
-        else if (buscando) s = "Buscando aviões… (" + centroNome + ", raio " + raioKm + " km)";
-        else {
+        if (exemplo) {
+            s = "\uD83D\uDC40 Exemplo fictício — toque em Atualizar pra ver ao vivo";
+        } else if (ultimaBuscaBoaEm == 0) {
+            // Ainda nenhuma busca boa: nada de fingir dado.
+            if (buscando) {
+                s = "Buscando aviões… (" + centroNome + ", raio " + raioKm + " km)";
+            } else if (!ultimoErro.isEmpty()) {
+                s = "\u26A0\uFE0F Ainda não consegui buscar os aviões no raio de "
+                        + raioKm + " km. Vou tentar de novo sozinho; "
+                        + "toque em Atualizar pra tentar já.";
+            } else {
+                s = "Buscando aviões… (" + centroNome + ", raio " + raioKm + " km)";
+            }
+        } else {
+            boolean raioBuscado = raioKm == raioUltimaBoa;
             s = avioes.size() + (avioes.size() == 1 ? " avião" : " aviões")
-                    + " num raio de " + raioKm + " km de " + centroNome
-                    + "\nAtualizado às " + hora + " • Fonte: " + fonte
-                    + (pausado ? " • ⏸ pausado" : " • dado novo a cada 10 s, movimento ao vivo no mapa");
-            if (!ultimoErro.isEmpty()) s += "\n⚠️ " + ultimoErro;
-            if (avioes.isEmpty() && ultimoErro.isEmpty())
+                    + (raioBuscado
+                        ? " num raio de " + raioKm + " km de " + centroNome
+                        : " do último dado bom, do raio de " + raioUltimaBoa
+                            + " km de " + centroNome)
+                    + "\nÚltima busca boa às " + horaDe(ultimaBuscaBoaEm)
+                    + " • Fonte: " + fonteUltimaBoa
+                    + (pausado ? " • \u23F8 pausado"
+                               : " • dado novo a cada 15 s, movimento ao vivo no mapa");
+            if (!ultimoErro.isEmpty()) {
+                s += "\n\u26A0\uFE0F Não consegui buscar agora. Mostrando o último "
+                        + "dado bom das " + horaDe(ultimaBuscaBoaEm)
+                        + " (fonte " + fonteUltimaBoa + ").";
+                if (!raioBuscado)
+                    s += " Ainda não consegui buscar o raio de " + raioKm + " km.";
+                s += " Vou tentar de novo sozinho.";
+            } else if (buscando) {
+                s += "\nBuscando dado novo…";
+            }
+            if (avioes.isEmpty() && ultimoErro.isEmpty() && raioBuscado)
                 s += "\nNenhum avião transmitindo agora nesse raio. Tente um raio maior.";
         }
         setTextoSeMudou(status, s);
@@ -430,7 +716,7 @@ public class MainActivity extends Activity {
     // Trocar o raio redesenha o mapa na hora com a escala nova. Sem
     // filtrar, avião do raio antigo aparece fora do círculo até a busca
     // nova voltar — e ela podia nem sair (busca em andamento ou trava
-    // de 4 s), só no ciclo de 10 s. Então: filtra já, invalida o
+    // de 4 s), só no ciclo de 15 s. Então: filtra já, invalida o
     // resultado em andamento e força a busca do raio novo.
     void trocarRaio(int novoRaio) {
         raioKm = novoRaio;
@@ -442,99 +728,230 @@ public class MainActivity extends Activity {
         mostrarDetalhe();
         if (temPosicao) {
             atualizarStatus();
-            buscar(true);
+            // Troca rápida de raio não dispara uma busca por toque:
+            // espera um instante e busca só o último raio pedido.
+            handler.removeCallbacks(buscaAgrupada);
+            handler.postDelayed(buscaAgrupada, 800);
         } else {
             pedirLocalizacao("Toque em 📍 Minha posição para começar a ver os aviões perto de você.");
         }
     }
 
     // Tira da tela quem já está fora do raio atual (pela posição
-    // mostrada, que anda entre uma busca e outra).
-    void filtrarForaDoRaio() {
-        if (!temPosicao) return;
+    // mostrada, que anda entre uma busca e outra). É isto que mantém
+    // contagem, lista e mapa iguais: avião fora do círculo não fica
+    // contado na lista invisível no mapa. Devolve se algo saiu.
+    boolean sincronizarAvioesComRaio() {
+        if (!temPosicao) return false;
+        boolean mudou = false;
         Iterator<Aviao> it = avioes.iterator();
         while (it.hasNext()) {
             Aviao a = it.next();
             double[] agora = a.latLonAgora();
+            if (!Double.isFinite(agora[0]) || !Double.isFinite(agora[1])) {
+                it.remove();
+                if (a == selecionado) selecionado = null;
+                mudou = true;
+                continue;
+            }
             a.distKm = distanciaKm(centroLat, centroLon, agora[0], agora[1]);
+            a.rumoDeMim = rumoGraus(centroLat, centroLon, agora[0], agora[1]);
             if (a.distKm > raioKm) {
                 it.remove();
                 if (a == selecionado) selecionado = null;
+                mudou = true;
+            }
+        }
+        return mudou;
+    }
+    void filtrarForaDoRaio() { sincronizarAvioesComRaio(); }
+
+    // Se a posição mostrada (estimada/deslizando) ficou fora do raio mas
+    // o dado da fonte diz que o avião está dentro, encaixa a exibição no
+    // dado real. Sem isto, ele entrava na contagem/lista mas o desenho
+    // pulava quem estava fora do círculo: “1 avião” com o mapa vazio.
+    void ajustarExibicaoAoRaio(Aviao a) {
+        if (!temPosicao) return;
+        double[] mostrada = a.latLonAgora();
+        double distMostrada = distanciaKm(centroLat, centroLon, mostrada[0], mostrada[1]);
+        if (distMostrada <= raioKm) return;
+        double[] alvo = a.alvoAgora();
+        double distAlvo = distanciaKm(centroLat, centroLon, alvo[0], alvo[1]);
+        if (distAlvo <= raioKm) {
+            a.exibLat = alvo[0]; a.exibLon = alvo[1];
+            a.exibicaoPronta = true;
+            a.ultimoQuadroMs = SystemClock.elapsedRealtime();
+        } else {
+            double distMedida = distanciaKm(centroLat, centroLon, a.lat, a.lon);
+            if (distMedida <= raioKm) {
+                a.exibLat = a.lat; a.exibLon = a.lon;
+                a.exibicaoPronta = true;
+                a.ultimoQuadroMs = SystemClock.elapsedRealtime();
             }
         }
     }
 
-    void buscar() { buscar(false); }
+    void buscar() { buscarInterno(BUSCA_CICLO); }
 
-    void buscar(boolean forcar) {
+    // Espera crescente após falha: 15 s, 30 s, 60 s, 60 s...
+    long esperaAposFalhaMs() {
+        int exp = Math.min(Math.max(falhasSeguidas - 1, 0), 2);
+        return 15000L << exp;
+    }
+    void reagendarTentativa() {
+        handler.removeCallbacks(tentativaAutomatica);
+        if (pausado || exemplo || !temPosicao || falhasSeguidas == 0) return;
+        long espera = proximaTentativaEm - System.currentTimeMillis();
+        if (espera < 0) espera = 0;
+        handler.postDelayed(tentativaAutomatica, espera);
+    }
+    void agendarRetryAposFalha() {
+        long agora = System.currentTimeMillis();
+        long espera = esperaAposFalhaMs();
+        // Não tenta antes de alguma fonte sair da pausa dela, mas também
+        // não espera mais que 60 s: a tentativa seguinte alterna a fonte.
+        long primeiraLivre = Long.MAX_VALUE;
+        for (int i = 0; i < 3; i++) {
+            long livre = fonteFalhouEm[i] == 0 ? agora
+                    : fonteFalhouEm[i] + PAUSA_FONTE_MS[i];
+            primeiraLivre = Math.min(primeiraLivre, livre);
+        }
+        if (primeiraLivre > agora)
+            espera = Math.max(espera, Math.min(primeiraLivre - agora, 60000));
+        proximaTentativaEm = agora + espera;
+        reagendarTentativa();
+    }
+
+    void buscarInterno(int modo) {
         if (!temPosicao) {
             pedirLocalizacao("Toque em 📍 Minha posição para começar a ver os aviões perto de você.");
             return;
         }
         if (buscando) {
             // Não perde o pedido: quando a busca atual terminar, busca
-            // de novo já com o raio/centro novo.
-            if (forcar) buscaPendente = true;
+            // de novo já com o raio/centro novo (só o último pedido).
+            if (modo != BUSCA_CICLO) buscaPendente = true;
             return;
         }
         long agoraMs = System.currentTimeMillis();
-        if (!forcar && agoraMs - ultimaBuscaEm < 4000) return; // sem martelar a fonte
-        ultimaBuscaEm = agoraMs;
+        if (modo == BUSCA_CICLO || modo == BUSCA_FORCAR) {
+            // Em espera após falha, ciclo e troca de raio não martelam a
+            // fonte: a tentativa marcada busca o raio atual quando vencer.
+            if (falhasSeguidas > 0 && agoraMs < proximaTentativaEm) {
+                reagendarTentativa();
+                atualizarStatus();
+                return;
+            }
+        }
+        if (modo != BUSCA_MANUAL && agoraMs - ultimaTentativaEm < 4000) {
+            // Agrupa pedidos colados: uma busca só, com o último raio.
+            handler.removeCallbacks(buscaAgrupada);
+            handler.postDelayed(buscaAgrupada, 4000 - (agoraMs - ultimaTentativaEm));
+            return;
+        }
+        if (modo == BUSCA_MANUAL) {
+            handler.removeCallbacks(tentativaAutomatica);
+            handler.removeCallbacks(buscaAgrupada);
+        }
+        ultimaTentativaEm = agoraMs;
         buscando = true;
-        // Atualização periódica não troca o texto do topo: é isso que
-        // fazia o painel inteiro dar uma tremidinha a cada busca.
-        if (avioes.isEmpty()) atualizarStatus();
+        atualizarStatus();
         final double clat = centroLat, clon = centroLon;
         final int raio = raioKm;
         final int geracao = geracaoBusca;
+        // Ordem das fontes decidida aqui (thread da tela): começa na
+        // próxima da rotação e segue a fila; fonte em pausa após falha
+        // é pulada. Manual (Atualizar) tenta as três, na ordem da fila.
+        final int fonteInicial = proximaFonte;
+        final boolean[] fonteLivre = new boolean[3];
+        for (int i = 0; i < 3; i++)
+            fonteLivre[i] = modo == BUSCA_MANUAL || fonteFalhouEm[i] == 0
+                    || agoraMs - fonteFalhouEm[i] >= PAUSA_FONTE_MS[i];
         exec.execute(() -> {
             List<Aviao> achados = null;
-            String f = "", erro = "";
-            if (openSkyFalhou
-                    && System.currentTimeMillis() - openSkyFalhouEm > 300000)
-                openSkyFalhou = false; // tenta a principal de novo após 5 min
-            if (!openSkyFalhou) {
-                try { achados = buscarOpenSky(clat, clon, raio); f = "OpenSky"; }
-                catch (Exception e) {
-                    openSkyFalhou = true;
-                    openSkyFalhouEm = System.currentTimeMillis();
-                }
-            }
-            if (achados == null) {
-                try { achados = buscarAdsbLol(clat, clon, raio); f = "adsb.lol"; }
-                catch (Exception e) {
-                    erro = "Não consegui buscar agora. Confira a internet e toque em Atualizar.";
-                }
+            String f = "";
+            boolean[] tentou = new boolean[3];
+            boolean[] deuCerto = new boolean[3];
+            int fonteBoa = -1;
+            for (int vez = 0; vez < 3 && achados == null; vez++) {
+                int idx = (fonteInicial + vez) % 3;
+                if (!fonteLivre[idx]) continue;
+                tentou[idx] = true;
+                try {
+                    if (idx == FONTE_OPENSKY) achados = buscarOpenSky(clat, clon, raio);
+                    else if (idx == FONTE_ADSB_LOL) achados = buscarAdsbLol(clat, clon, raio);
+                    else achados = buscarAdsbFi(clat, clon, raio);
+                    f = NOME_FONTE[idx];
+                    deuCerto[idx] = true;
+                    fonteBoa = idx;
+                } catch (Exception e) { /* pausa e rotação tratadas na volta */ }
             }
             final List<Aviao> fim = achados;
-            final String ff = f, ee = erro;
+            final String ff = f;
+            final boolean[] tTentou = tentou, tCerto = deuCerto;
+            final int tFonteBoa = fonteBoa;
             handler.post(() -> {
                 buscando = false;
+                long agora = System.currentTimeMillis();
+                boolean tentouAlguma = false;
+                for (int i = 0; i < 3; i++) {
+                    if (tTentou[i]) {
+                        tentouAlguma = true;
+                        fonteFalhouEm[i] = tCerto[i] ? 0 : agora;
+                    }
+                }
+                // Rotação: deu certo numa fonte, a próxima busca começa
+                // na seguinte (espalha o uso e poupa o limite de cada
+                // uma). Falhou tudo, a próxima tentativa começa na
+                // fonte seguinte à que começou esta.
+                if (tFonteBoa >= 0) proximaFonte = (tFonteBoa + 1) % 3;
+                else if (tentouAlguma) proximaFonte = (fonteInicial + 1) % 3;
                 if (geracao != geracaoBusca) {
                     // Raio ou centro mudou no meio: este resultado é do
-                    // raio antigo, não entra na tela. Busca o novo já.
+                    // raio antigo, não entra na tela. Busca o novo já
+                    // (agrupado/respeitando espera, sem martelar).
                     buscaPendente = false;
-                    buscar(true);
+                    if (fim == null) {
+                        falhasSeguidas++;
+                        ultimoErro = "falha";
+                        agendarRetryAposFalha();
+                    }
+                    buscarInterno(BUSCA_FORCAR);
+                    atualizarStatus();
                     return;
                 }
                 if (fim != null) {
                     String chaveSel = selecionado != null ? selecionado.chave() : null;
                     List<Aviao> mesclados = mesclarAvioes(fim);
                     avioes.clear(); avioes.addAll(mesclados);
-                    fonte = ff; ultimoErro = "";
+                    sincronizarAvioesComRaio();
+                    ultimaBuscaBoaEm = agora;
+                    fonteUltimaBoa = ff;
+                    raioUltimaBoa = raio;
+                    ultimoErro = "";
+                    falhasSeguidas = 0;
+                    proximaTentativaEm = 0;
+                    handler.removeCallbacks(tentativaAutomatica);
                     selecionado = null;
                     if (chaveSel != null)
                         for (Aviao a : avioes)
                             if (a.chave().equals(chaveSel)) { selecionado = a; break; }
-                } else ultimoErro = ee;
-                if (fim != null) prepararRotas();
+                    prepararRotas();
+                } else {
+                    // Falha nunca vira “zero avião” nem dado novo: mantém
+                    // o último dado bom (se houver), marca o erro e agenda
+                    // a próxima tentativa sozinho, alternando a fonte.
+                    falhasSeguidas++;
+                    ultimoErro = "falha";
+                    agendarRetryAposFalha();
+                }
                 desenharLista();
                 mapa.invalidate();
                 atualizarStatus();
                 mostrarDetalhe();
                 if (buscaPendente) {
                     buscaPendente = false;
-                    buscar(true);
+                    buscarInterno(BUSCA_FORCAR);
                 }
             });
         });
@@ -551,6 +968,7 @@ public class MainActivity extends Activity {
             Aviao novo = porChave.remove(antigo.chave());
             if (novo == null) continue;
             novo.copiarExibicaoDe(antigo);
+            ajustarExibicaoAoRaio(novo);
             if (novo.registro.isEmpty()) novo.registro = antigo.registro;
             if (novo.tipo.isEmpty()) novo.tipo = antigo.tipo;
             if (novo.paisOrigem.isEmpty()) novo.paisOrigem = antigo.paisOrigem;
@@ -566,6 +984,7 @@ public class MainActivity extends Activity {
         ordenar(restantes);
         for (Aviao novo : restantes) {
             novo.prepararExibicao();
+            ajustarExibicaoAoRaio(novo);
             out.add(novo);
         }
         return out;
@@ -575,7 +994,7 @@ public class MainActivity extends Activity {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(timeoutMs);
         c.setReadTimeout(timeoutMs);
-        c.setRequestProperty("User-Agent", "KevinAviao/2.2 (Android)");
+        c.setRequestProperty("User-Agent", "KevinAviao/2.6 (Android)");
         c.setRequestProperty("Accept", "application/json");
         RespostaHttp resp = new RespostaHttp();
         try {
@@ -637,6 +1056,29 @@ public class MainActivity extends Activity {
     List<Aviao> buscarAdsbLol(double clat, double clon, int raio) throws Exception {
         int nm = (int) Math.ceil(raio / 1.852);
         String url = String.format(Locale.US, "https://api.adsb.lol/v2/point/%.4f/%.4f/%d", clat, clon, nm);
+        return buscarFormatoAc(url, clat, clon, raio);
+    }
+
+    // adsb.fi open data (terceira fonte, sem chave): endpoint público v3,
+    // raio em milhas náuticas até 250 NM, formato compatível com
+    // ADS-B Exchange v2 (ac[] igual ao da adsb.lol). Limite público de
+    // 1 pedido por segundo, uso pessoal e não comercial, com crédito à
+    // adsb.fi (https://adsb.fi) nos créditos do app.
+    List<Aviao> buscarAdsbFi(double clat, double clon, int raio) throws Exception {
+        long esperaMs = 1100 - (System.currentTimeMillis() - ultimaChamadaAdsbFiEm);
+        if (esperaMs > 0) Thread.sleep(esperaMs);
+        ultimaChamadaAdsbFiEm = System.currentTimeMillis();
+        int nm = Math.min(250, (int) Math.ceil(raio / 1.852));
+        String url = String.format(Locale.US,
+                "https://opendata.adsb.fi/api/v3/lat/%.4f/lon/%.4f/dist/%d",
+                clat, clon, nm);
+        return buscarFormatoAc(url, clat, clon, raio);
+    }
+
+    // Parser comum das fontes no formato ac[] (adsb.lol e adsb.fi):
+    // distância/rumo calculados aqui, filtro pelo raio e ordem por
+    // distância, igual nas duas.
+    List<Aviao> buscarFormatoAc(String url, double clat, double clon, int raio) throws Exception {
         JSONObject j = new JSONObject(baixar(url, 12000));
         long agoraFonte = j.optLong("now", System.currentTimeMillis());
         JSONArray ac = j.optJSONArray("ac");
@@ -1486,8 +1928,15 @@ public class MainActivity extends Activity {
             cartoesLista.clear();
             if (cartaoVazio == null)
                 cartaoVazio = texto("", 14, Color.parseColor("#94A3B8"), false);
-            setTextoSeMudou(cartaoVazio, temPosicao ? "Nenhum avião agora nesse raio."
-                    : "Toque em 📍 Minha posição para começar.");
+            setTextoSeMudou(cartaoVazio, !temPosicao
+                    ? "Toque em 📍 Minha posição para começar."
+                    : !ultimoErro.isEmpty()
+                        ? "Não consegui buscar agora. Vou tentar de novo sozinho."
+                        : ultimaBuscaBoaEm == 0
+                            ? "Buscando aviões…"
+                            : raioKm != raioUltimaBoa
+                                ? "Ainda não consegui buscar esse raio."
+                                : "Nenhum avião agora nesse raio.");
             if (cartaoVazio.getParent() == null) lista.addView(cartaoVazio);
             return;
         }
@@ -1544,8 +1993,10 @@ public class MainActivity extends Activity {
     }
 
     void selecionar(Aviao a) {
-        selecionado = a;
-        if (!exemplo) prepararRotas();
+        // Tocar de novo no mesmo avião desmarca: volta à cor normal e
+        // o detalhe fecha. Tocar em outro troca a seleção.
+        selecionado = (a == selecionado) ? null : a;
+        if (selecionado != null && !exemplo) prepararRotas();
         desenharLista();
         mapa.invalidate();
         mostrarDetalhe();
@@ -1716,8 +2167,9 @@ public class MainActivity extends Activity {
         exemplo = false;
         geracaoBusca++;
         filtrarForaDoRaio();
+        handler.removeCallbacks(buscaAgrupada);
         Toast.makeText(this, "Centro do mapa: sua posição (não fica salva).", Toast.LENGTH_SHORT).show();
-        buscar(true);
+        buscarInterno(BUSCA_FORCAR);
     }
 
     class MapaView extends View {
@@ -1734,7 +2186,27 @@ public class MainActivity extends Activity {
             double[] agora = a.latLonAgora();
             double dxKm = (agora[1] - centroLon) * 111.0 * Math.cos(Math.toRadians(centroLat));
             double dyKm = (agora[0] - centroLat) * 111.0;
-            return new float[]{cx + (float) (dxKm * escala), cy - (float) (dyKm * escala)};
+            double dx = dxKm * escala;
+            double dy = -dyKm * escala;
+            double giro = giroMapaGraus();
+            if (giro != 0) {
+                // Girar comigo: quem está na direção pra onde a pessoa está
+                // virada cai na parte de cima do mapa. O toque usa esta
+                // mesma conta, então selecionar continua certo girado.
+                double rad = Math.toRadians(-giro);
+                double cos = Math.cos(rad), sen = Math.sin(rad);
+                double giradoX = dx * cos - dy * sen;
+                double giradoY = dx * sen + dy * cos;
+                dx = giradoX; dy = giradoY;
+            }
+            return new float[]{cx + (float) dx, cy + (float) dy};
+        }
+        // Ponto do mapa numa direção real (0=Norte, 90=Leste...), já girado.
+        float[] pontoDirecao(double direcaoGraus, float distanciaPx, float cx, float cy) {
+            double rad = Math.toRadians(direcaoGraus - giroMapaGraus());
+            return new float[]{
+                    cx + (float) (Math.sin(rad) * distanciaPx),
+                    cy - (float) (Math.cos(rad) * distanciaPx)};
         }
 
         @Override protected void onDraw(Canvas c) {
@@ -1750,18 +2222,28 @@ public class MainActivity extends Activity {
                 c.drawCircle(cx, cy, raioPx * i / 3f, p);
             }
             p.setColor(Color.parseColor("#1E3A5F"));
-            c.drawLine(cx - raioPx, cy, cx + raioPx, cy, p);
-            c.drawLine(cx, cy - raioPx, cx, cy + raioPx, p);
+            float[] norteLinha = pontoDirecao(0, raioPx, cx, cy);
+            float[] sulLinha = pontoDirecao(180, raioPx, cx, cy);
+            float[] lesteLinha = pontoDirecao(90, raioPx, cx, cy);
+            float[] oesteLinha = pontoDirecao(270, raioPx, cx, cy);
+            c.drawLine(norteLinha[0], norteLinha[1], sulLinha[0], sulLinha[1], p);
+            c.drawLine(lesteLinha[0], lesteLinha[1], oesteLinha[0], oesteLinha[1], p);
 
             p.setStyle(Paint.Style.FILL);
             p.setColor(Color.parseColor("#93C5FD")); p.setTextSize(dp(13));
             p.setTextAlign(Paint.Align.CENTER);
-            c.drawText("N", cx, cy - raioPx - dp(4), p);
-            c.drawText("S", cx, cy + raioPx + dp(15), p);
-            c.drawText("L", cx + raioPx + dp(9), cy + dp(5), p);
-            c.drawText("O", cx - raioPx - dp(9), cy + dp(5), p);
+            // Letras acompanham a direção real, mas o texto fica sempre em pé.
+            float[] posN = pontoDirecao(0, raioPx + dp(11), cx, cy);
+            float[] posS = pontoDirecao(180, raioPx + dp(11), cx, cy);
+            float[] posL = pontoDirecao(90, raioPx + dp(11), cx, cy);
+            float[] posO = pontoDirecao(270, raioPx + dp(11), cx, cy);
+            c.drawText("N", posN[0], posN[1] + dp(5), p);
+            c.drawText("S", posS[0], posS[1] + dp(5), p);
+            c.drawText("L", posL[0], posL[1] + dp(5), p);
+            c.drawText("O", posO[0], posO[1] + dp(5), p);
             p.setTextSize(dp(11)); p.setColor(Color.parseColor("#64748B"));
-            c.drawText(raioKm + " km", cx + raioPx * 0.72f, cy - raioPx * 0.72f, p);
+            float[] posRaio = pontoDirecao(45, raioPx * 0.72f, cx, cy);
+            c.drawText(raioKm + " km", posRaio[0], posRaio[1], p);
 
             // centro
             p.setColor(Color.parseColor("#FACC15"));
@@ -1778,7 +2260,8 @@ public class MainActivity extends Activity {
                 boolean sel = a == selecionado;
                 c.save();
                 c.translate(pos[0], pos[1]);
-                if (a.rumoExibido() >= 0) c.rotate((float) a.rumoExibido());
+                if (a.rumoExibido() >= 0)
+                    c.rotate((float) (a.rumoExibido() - giroMapaGraus()));
                 Path tri = new Path();
                 float t = dp(sel ? 11 : 8);
                 tri.moveTo(0, -t); tri.lineTo(t * 0.7f, t); tri.lineTo(0, t * 0.45f); tri.lineTo(-t * 0.7f, t);
@@ -1794,8 +2277,20 @@ public class MainActivity extends Activity {
                 agendarQuadro(); // movimento contínuo entre uma busca e outra
             if (avioes.isEmpty()) {
                 p.setColor(Color.parseColor("#94A3B8")); p.setTextSize(dp(14));
-                c.drawText(temPosicao ? "nenhum avião nesse raio agora"
-                        : "toque em 📍 Minha posição", cx, cy - dp(24), p);
+                String textoMapa;
+                if (!temPosicao) textoMapa = "toque em 📍 Minha posição";
+                else if (!ultimoErro.isEmpty() && ultimaBuscaBoaEm == 0)
+                    // Busca falhou sem dado bom: nunca dizer que não há
+                    // avião; o certo é que não conseguiu buscar.
+                    textoMapa = "não consegui buscar agora, vou tentar de novo";
+                else if (!ultimoErro.isEmpty())
+                    textoMapa = "não consegui buscar agora, vou tentar de novo";
+                else if (ultimaBuscaBoaEm == 0)
+                    textoMapa = "buscando aviões…";
+                else if (raioKm != raioUltimaBoa)
+                    textoMapa = "ainda não consegui buscar esse raio";
+                else textoMapa = "nenhum avião nesse raio agora";
+                c.drawText(textoMapa, cx, cy - dp(24), p);
             }
         }
 

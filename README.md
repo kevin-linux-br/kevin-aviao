@@ -22,13 +22,22 @@ passando, abre o Kevin Avião e descobre quem é.
   localização desligada ou sem GPS, ele não inventa uma cidade: pede a
   localização de novo, sem mostrar avião de outro lugar.
 - Raio de busca de 25, 50, 100 ou 150 km. Dado novo é buscado a cada
-  10 segundos — ritmo seguro para a fonte pública, sem abusar dela. Entre
+  15 segundos — ritmo seguro para as fontes públicas, sem abusar delas.
+  Três fontes de aviões revezam a busca; se uma estiver no limite ou
+  falhar, a próxima tenta. Se nenhuma conseguir buscar, o aplicativo
+  avisa com honestidade e mostra o último dado bom com o horário dele,
+  em vez de fingir que o céu está vazio. Entre
   uma busca e outra, cada avião anda suavemente no mapa pela velocidade e
   pelo rumo que ele mesmo transmitiu (estimativa de no máximo 45 segundos).
   Quando o dado novo chega, a posição desliza até a correção em vez de
   pular, e o painel não treme na atualização — então o movimento é contínuo
   e parece ao vivo sem martelar a fonte. Com o aplicativo escondido ou pausado, nada é buscado.
-- Toque num avião do mapa ou da lista para ver os detalhes.
+- O radar abre girando junto com você (**🧭 Girar comigo**): avião na
+  sua frente aparece em cima do mapa, atrás aparece embaixo. Se
+  preferir o mapa parado, com o Norte sempre pra cima, é só desligar
+  no botão — o aplicativo lembra da sua escolha na próxima abertura.
+- Toque num avião do mapa ou da lista para ver os detalhes. Toque de
+  novo no mesmo avião para desmarcar.
 - Códigos traduzidos em português simples: `GLO = Gol`, `AZU = Azul`,
   `TAM = LATAM`, matrícula brasileira/americana, modelo (`B38M` = Boeing 737
   MAX 8, `E50P` = Phenom 100 etc.).
@@ -42,7 +51,8 @@ passando, abre o Kevin Avião e descobre quem é.
 
 ## Privacidade
 
-- A sua posição **não fica salva** no aparelho.
+- A sua posição **não fica salva** no aparelho. Só a escolha do
+  **Girar comigo** (ligado ou desligado) fica guardada.
 - Como em qualquer mapa, só o centro da busca (latitude/longitude aproximadas
   da área) é enviado à fonte de dados para ela responder quais aviões estão
   por perto.
@@ -50,10 +60,11 @@ passando, abre o Kevin Avião e descobre quem é.
 
 ## Fontes de dados e limites
 
-- Posições ADS-B ao vivo: [OpenSky Network](https://opensky-network.org)
-  (principal) e [adsb.lol](https://adsb.lol) (reserva automática), APIs
-  públicas sem chave. Os dados públicos da adsb.lol estão sob a Open Database
-  License (ODbL 1.0).
+- Posições ADS-B ao vivo: [OpenSky Network](https://opensky-network.org),
+  [adsb.lol](https://adsb.lol) e [adsb.fi](https://adsb.fi) revezando a
+  busca, APIs públicas sem chave. Os dados públicos da adsb.lol estão sob
+  a Open Database License (ODbL 1.0). A adsb.fi é open data para uso
+  pessoal e não comercial, com crédito — obrigado, adsb.fi!
 - Origem/destino prováveis pelo número do voo: VRS standing data servida pela
   adsb.lol (CC0 1.0) e, como reserva, [adsbdb](https://www.adsbdb.com).
   O avião não transmite origem nem destino, então é **rota provável pelo
@@ -108,7 +119,7 @@ chamado Muse. O Kevin escreveu o código; o dono do projeto testou
 tudo no celular de verdade, disse o que estava confuso, o que tinha
 quebrado e o que ele queria diferente — e o Kevin corrigia. Foi
 versão após versão, um orientando e o outro construindo, até chegar
-nesta 2.2 que você pode baixar.
+nesta 2.6 que você pode baixar.
 
 Ninguém aqui finge ser programador. Contamos a história do jeito que
 ela aconteceu porque é verdade — e porque ela pode animar outras
