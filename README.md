@@ -9,11 +9,11 @@ passando, abre o Kevin Avião e descobre quem é.
 
 ## Telas
 
-| Tela inicial | Aviões ao vivo no mapa |
+| Aviões ao vivo no mapa | Detalhes do voo |
 |---|---|
-| <img src="https://github.com/user-attachments/assets/78527b77-0d02-4751-8806-b9a56d8695ab" alt="Tela inicial do Kevin Avião, pedindo para tocar em Minha posição" width="260"> | <img src="https://github.com/user-attachments/assets/0570c5d8-d415-4a3c-a7d8-9e0214d21cc2" alt="Aviões ao vivo no mapa do Kevin Avião num raio de 50 km" width="260"> |
-| **Detalhes do voo** | **Raio maior e lista** |
-| <img src="https://github.com/user-attachments/assets/621fc50a-607c-4ee4-8e34-ad5786fc6a8a" alt="Detalhes de um voo da Gol com origem, destino, altura e velocidade em português simples" width="260"> | <img src="https://github.com/user-attachments/assets/225c894a-cc7e-414c-a76b-97ee14043e3e" alt="Mapa do Kevin Avião num raio de 100 km com a lista de aviões por perto" width="260"> |
+| <img src="docs/telas/tela-principal.svg" alt="Tela principal do Kevin Avião 2.7 com aviões ao vivo num raio de 50 km, dado novo a cada 10 segundos e Girar comigo ligado" width="260"> | <img src="docs/telas/detalhe-guarulhos-salvador.svg" alt="Detalhes de um voo da LATAM de Guarulhos para Salvador, com altura e velocidade em português simples" width="260"> |
+| **Outro voo detalhado** | **Lista de aviões por perto** |
+| <img src="docs/telas/detalhe-viracopos-belo-horizonte.svg" alt="Detalhes de um voo da Azul de Viracopos para Belo Horizonte, com altura e velocidade em português simples" width="260"> | <img src="docs/telas/lista-avioes-por-perto.svg" alt="Lista de aviões por perto no Kevin Avião, com companhia, modelo, distância, altura, velocidade e rota em português simples" width="260"> |
 
 ## Como funciona
 
