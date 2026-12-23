@@ -22,7 +22,7 @@ passando, abre o Kevin Avião e descobre quem é.
   localização desligada ou sem GPS, ele não inventa uma cidade: pede a
   localização de novo, sem mostrar avião de outro lugar.
 - Raio de busca de 25, 50, 100 ou 150 km. Dado novo é buscado a cada
-  15 segundos — ritmo seguro para as fontes públicas, sem abusar delas.
+  10 segundos — ritmo seguro para as fontes públicas, sem abusar delas.
   Três fontes de aviões revezam a busca; se uma estiver no limite ou
   falhar, a próxima tenta. Se nenhuma conseguir buscar, o aplicativo
   avisa com honestidade e mostra o último dado bom com o horário dele,
@@ -119,7 +119,7 @@ chamado Muse. O Kevin escreveu o código; o dono do projeto testou
 tudo no celular de verdade, disse o que estava confuso, o que tinha
 quebrado e o que ele queria diferente — e o Kevin corrigia. Foi
 versão após versão, um orientando e o outro construindo, até chegar
-nesta 2.6 que você pode baixar.
+nesta 2.7 que você pode baixar.
 
 Ninguém aqui finge ser programador. Contamos a história do jeito que
 ela aconteceu porque é verdade — e porque ela pode animar outras

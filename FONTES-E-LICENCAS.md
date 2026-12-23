@@ -123,3 +123,4 @@
   pra cima e guarda desligado para não avisar a cada abertura. Resto
   igual à 2.5: três fontes em rotação, ciclo de 15 s, status honesto,
   desmarcar tocando de novo.
+- 2.7: as três fontes agora se juntam sem apagar avião na troca: avião visto por uma fonte continua no radar por até 70 s mesmo se a próxima não o vir, e o detalhe avisa "Sinal fraco agora" após 25 s sem dado novo. Busca de volta a 10 s revezando OpenSky, adsb.lol e adsb.fi. Texto de altura corrigido e proteção contra rumo momentâneo absurdo da fonte (avião andando de ré).

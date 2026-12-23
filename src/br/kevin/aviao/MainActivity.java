@@ -68,10 +68,16 @@ public class MainActivity extends Activity {
     static final int ROTA_NAO_ACHADA = 3;
     static final int ROTA_ERRO = 4;
 
-    static final int BUSCA_CICLO = 0;   // a cada 15 s, respeita espera
-    static final long CICLO_BUSCA_MS = 15000;
+    static final int BUSCA_CICLO = 0;   // a cada 10 s, respeita espera
+    static final long CICLO_BUSCA_MS = 10000;
+    // Tolerância entre fontes: cada fonte enxerga um conjunto um pouco
+    // diferente de aviões. Quem uma fonte viu continua no radar por até
+    // 70 s mesmo se as próximas não o virem (ele volta quando a fonte
+    // dele entrar de novo na rotação, a cada ~30 s). Só sai se ficar
+    // ausente além disso ou sair do raio andando.
+    static final long TOLERANCIA_AUSENCIA_MS = 70000;
     // Três fontes públicas sem chave, em rotação: cada ciclo usa a
-    // próxima, então cada fonte só é chamada a cada ~45 s e o limite
+    // próxima, então cada fonte só é chamada a cada ~30 s e o limite
     // gratuito de cada uma dura muito mais (rede com IP compartilhado
     // estoura limite rápido se martelar uma fonte só).
     static final int FONTE_OPENSKY = 0;
@@ -97,6 +103,8 @@ public class MainActivity extends Activity {
         double lat, lon, altM = -1, velKmh = -1, rumo = -1, distKm, rumoDeMim;
         boolean solo;
         long posEmMs = 0; // quando a posição lat/lon foi medida pela fonte
+        long vistoEmMs = 0; // última busca em que alguma fonte viu este avião
+        int rumosSuspeitos = 0; // rumos absurdos seguidos (ver mesclarAvioes)
 
         // Posição mostrada na tela. Ela anda continuamente pela velocidade e
         // pelo rumo transmitidos e, quando chega dado novo, desliza até a
@@ -173,7 +181,16 @@ public class MainActivity extends Activity {
                 if (exibRumo < 0) exibRumo = rumo;
                 else {
                     double dif = ((rumo - exibRumo + 540) % 360) - 180;
-                    exibRumo = (exibRumo + dif * alphaVel + 360) % 360;
+                    // Teto de giro: avião de verdade não vira o bico
+                    // de uma vez. Sem isto, um rumo errado da fonte
+                    // fazia o triângulo girar e andar de ré/sideways
+                    // até a correção. 12 graus por segundo ainda deixa
+                    // curva fechada de avião pequeno acontecer.
+                    double passo = dif * alphaVel;
+                    double teto = 12.0 * dt;
+                    if (passo > teto) passo = teto;
+                    if (passo < -teto) passo = -teto;
+                    exibRumo = (exibRumo + passo + 360) % 360;
                 }
             }
 
@@ -189,6 +206,12 @@ public class MainActivity extends Activity {
             // Correção suave até a posição que o dado novo indica: chega
             // perto em ~2 s deslizando, nunca pulando. Só um erro enorme
             // (dado trocado/teletransporte) encaixa direto.
+            // Dado velho (avião segurado pela tolerância entre fontes,
+            // ou internet caída): sem correção até um alvo congelado,
+            // senão o desenho seria puxado pra trás, "de ré". Ele só
+            // continua andando pela velocidade e pelo rumo.
+            if (posEmMs > 0 && System.currentTimeMillis() - posEmMs > 45000)
+                return new double[]{exibLat, exibLon};
             double[] alvo = alvoAgora();
             double erroLatKm = (alvo[0] - exibLat) * 111.0;
             double erroLonKm = (alvo[1] - exibLon) * 111.0
@@ -454,7 +477,7 @@ public class MainActivity extends Activity {
                 + "• Fontes de aviões ao vivo, públicas e sem chave, em rotação: OpenSky Network (https://opensky-network.org), adsb.lol (https://adsb.lol) e adsb.fi (https://adsb.fi). Se uma não responder ou estiver no limite, o app tenta a próxima sozinho. Dados da adsb.fi para uso pessoal, sem fins comerciais, com crédito à adsb.fi.\n"
                 + "• O avião não transmite origem nem destino. O “saiu de / indo pra” vem de tabela pública pelo número do voo (VRS standing data via adsb.lol; se não tiver, adsbdb), sem chave. É rota provável pelo número do voo.\n"
                 + "• Se a fonte pública não tiver a rota, toque num avião e use “Buscar voo na internet”. A busca só abre quando você toca e leva só o número do voo ou a matrícula, sem sua localização.\n"
-                + "• Busca dado novo a cada 15 segundos, revezando as três fontes (cada uma só é chamada a cada 45 segundos, pra não estourar o limite gratuito, ainda mais em rede com IP compartilhado). Se a fonte falhar, o app avisa, mantém o último dado bom com o horário dele e tenta de novo sozinho esperando cada vez mais um pouco, alternando a fonte; falha de busca nunca é mostrada como “nenhum avião”. Entre uma busca e outra, o avião anda continuamente no mapa pela velocidade e pelo rumo que ele transmitiu — é estimativa, e quando o dado novo chega a posição desliza até a correção, sem pular. Precisa de internet.\n"
+                + "• Busca dado novo a cada 10 segundos, revezando as três fontes (cada uma só é chamada a cada 30 segundos, pra não estourar o limite gratuito, ainda mais em rede com IP compartilhado). Se a fonte falhar, o app avisa, mantém o último dado bom com o horário dele e tenta de novo sozinho esperando cada vez mais um pouco, alternando a fonte; falha de busca nunca é mostrada como “nenhum avião”. Entre uma busca e outra, o avião anda continuamente no mapa pela velocidade e pelo rumo que ele transmitiu — é estimativa, e quando o dado novo chega a posição desliza até a correção, sem pular. Precisa de internet.\n"
                 + "• Nem todo avião aparece: avião pequeno, helicóptero ou quem está sem transmissor pode não entrar. Pode ter alguns segundos de atraso.\n"
                 + "• Altura e velocidade são as que o avião transmite; distância é calculada a partir do centro do mapa.\n"
                 + "• Nada aparece até você tocar em “Minha posição”. Aí o app pede sua localização e mostra os aviões perto de você. Ela não fica salva; só o centro da busca é enviado à fonte de dados, igual a qualquer mapa. Sem permissão ou sem GPS, ele não inventa uma cidade: pede a localização de novo.\n"
@@ -695,7 +718,7 @@ public class MainActivity extends Activity {
                     + "\nÚltima busca boa às " + horaDe(ultimaBuscaBoaEm)
                     + " • Fonte: " + fonteUltimaBoa
                     + (pausado ? " • \u23F8 pausado"
-                               : " • dado novo a cada 15 s, movimento ao vivo no mapa");
+                               : " • dado novo a cada 10 s, movimento ao vivo no mapa");
             if (!ultimoErro.isEmpty()) {
                 s += "\n\u26A0\uFE0F Não consegui buscar agora. Mostrando o último "
                         + "dado bom das " + horaDe(ultimaBuscaBoaEm)
@@ -716,7 +739,7 @@ public class MainActivity extends Activity {
     // Trocar o raio redesenha o mapa na hora com a escala nova. Sem
     // filtrar, avião do raio antigo aparece fora do círculo até a busca
     // nova voltar — e ela podia nem sair (busca em andamento ou trava
-    // de 4 s), só no ciclo de 15 s. Então: filtra já, invalida o
+    // de 4 s), só no ciclo de 10 s. Então: filtra já, invalida o
     // resultado em andamento e força a busca do raio novo.
     void trocarRaio(int novoRaio) {
         raioKm = novoRaio;
@@ -793,10 +816,10 @@ public class MainActivity extends Activity {
 
     void buscar() { buscarInterno(BUSCA_CICLO); }
 
-    // Espera crescente após falha: 15 s, 30 s, 60 s, 60 s...
+    // Espera crescente após falha: 10 s, 20 s, 40 s, 40 s...
     long esperaAposFalhaMs() {
         int exp = Math.min(Math.max(falhasSeguidas - 1, 0), 2);
-        return 15000L << exp;
+        return 10000L << exp;
     }
     void reagendarTentativa() {
         handler.removeCallbacks(tentativaAutomatica);
@@ -961,12 +984,25 @@ public class MainActivity extends Activity {
     // posição mostrada (desliza até a correção, sem pular), a rota já
     // achada e o lugar na lista. Só entra/sai quem realmente entrou/saiu.
     List<Aviao> mesclarAvioes(List<Aviao> novos) {
+        long agora = System.currentTimeMillis();
         Map<String, Aviao> porChave = new HashMap<>();
         for (Aviao a : novos) porChave.putIfAbsent(a.chave(), a);
         List<Aviao> out = new ArrayList<>();
         for (Aviao antigo : avioes) {
             Aviao novo = porChave.remove(antigo.chave());
-            if (novo == null) continue;
+            if (novo == null) {
+                // Esta fonte não viu o avião, mas outra pode ter visto:
+                // ele continua no radar (andando pela última velocidade
+                // e rumo) até a tolerância vencer. É isto que acaba com
+                // o some-e-volta a cada troca de fonte. Quem saiu do
+                // raio andando sai já, em sincronizarAvioesComRaio().
+                if (antigo.vistoEmMs > 0
+                        && agora - antigo.vistoEmMs <= TOLERANCIA_AUSENCIA_MS)
+                    out.add(antigo);
+                continue;
+            }
+            novo.vistoEmMs = agora;
+            protegerRumoAbsurdo(antigo, novo);
             novo.copiarExibicaoDe(antigo);
             ajustarExibicaoAoRaio(novo);
             if (novo.registro.isEmpty()) novo.registro = antigo.registro;
@@ -983,6 +1019,7 @@ public class MainActivity extends Activity {
         List<Aviao> restantes = new ArrayList<>(porChave.values());
         ordenar(restantes);
         for (Aviao novo : restantes) {
+            novo.vistoEmMs = agora;
             novo.prepararExibicao();
             ajustarExibicaoAoRaio(novo);
             out.add(novo);
@@ -990,11 +1027,49 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    // Avião "andando de ré": de vez em quando uma fonte manda um rumo
+    // momentâneo absurdo (quase oposto ao de verdade) e o desenho girava
+    // e andava pra trás até a próxima busca. Se o rumo novo virou mais
+    // de 120 graus de uma vez, com o avião rápido e no ar, e o caminho
+    // entre a posição anterior e a nova combina com o rumo antigo (ou
+    // seja, ele continuou indo pra onde ia), o rumo novo é ignorado
+    // neste ciclo. Se o rumo "absurdo" repetir na busca seguinte, aí é
+    // curva de verdade e ele é aceito. Rumo em velocidade muito baixa
+    // também é pouco confiável: mantém o anterior.
+    void protegerRumoAbsurdo(Aviao antigo, Aviao novo) {
+        if (novo.rumo < 0) { novo.rumo = antigo.rumo; return; }
+        if (antigo.rumo < 0) return;
+        if (!novo.solo && novo.velKmh >= 0 && novo.velKmh < 60
+                && antigo.velKmh >= 60) {
+            novo.rumo = antigo.rumo;
+            return;
+        }
+        double dif = Math.abs(((novo.rumo - antigo.rumo + 540) % 360) - 180);
+        if (dif <= 120 || novo.solo || novo.velKmh < 150) {
+            novo.rumosSuspeitos = 0;
+            return;
+        }
+        // Para onde ele realmente se deslocou desde a última posição?
+        double deslocKm = distanciaKm(antigo.lat, antigo.lon, novo.lat, novo.lon);
+        boolean caminhoCombinaComAntigo = true;
+        if (deslocKm > 0.3) {
+            double rumoDesloc = rumoGraus(antigo.lat, antigo.lon, novo.lat, novo.lon);
+            double difDesloc = Math.abs(((rumoDesloc - antigo.rumo + 540) % 360) - 180);
+            caminhoCombinaComAntigo = difDesloc <= 60;
+        }
+        if (caminhoCombinaComAntigo && antigo.rumosSuspeitos == 0) {
+            novo.rumosSuspeitos = 1;
+            novo.rumo = antigo.rumo; // ignora o rumo absurdo neste ciclo
+        } else {
+            novo.rumosSuspeitos = 0; // repetiu ou o caminho confirma: é real
+        }
+    }
+
     RespostaHttp baixarResposta(String url, int timeoutMs) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(timeoutMs);
         c.setReadTimeout(timeoutMs);
-        c.setRequestProperty("User-Agent", "KevinAviao/2.6 (Android)");
+        c.setRequestProperty("User-Agent", "KevinAviao/2.7 (Android)");
         c.setRequestProperty("Accept", "application/json");
         RespostaHttp resp = new RespostaHttp();
         try {
@@ -2002,6 +2077,17 @@ public class MainActivity extends Activity {
         mostrarDetalhe();
     }
 
+    // Faixas de altura em português simples, combinando com o número:
+    // 762 m é baixo, não "bem alto no céu".
+    String textoAltura(Aviao a) {
+        if (a.solo || a.altM < 0) return "";
+        if (a.altM <= 300) return ", bem baixo, perto do horizonte";
+        if (a.altM <= 1500) return ", baixo no céu";
+        if (a.altM <= 4000) return ", em altura média";
+        if (a.altM <= 8000) return ", alto no céu";
+        return ", bem alto no céu";
+    }
+
     void mostrarDetalhe() {
         if (selecionado == null) {
             setTextoSeMudou(detalhe, "");
@@ -2034,8 +2120,11 @@ public class MainActivity extends Activity {
             s.append("\n🧭 Esse parece avião particular, helicóptero ou voo sem número de companhia, então não tem rota na fonte pública. Use o botão pra buscar pela matrícula.");
         }
         s.append("\n👀 Pra olhar: pro lado ").append(cardeal(a.rumoDeMim))
-         .append(a.altM > 300 ? ", bem alto no céu" : a.altM > 0 ? ", baixo, perto do horizonte" : "")
+         .append(textoAltura(a))
          .append(". Está a ").append(fmt(a.distKm, 1)).append(" km daqui.");
+        if (!exemplo && a.vistoEmMs > 0
+                && System.currentTimeMillis() - a.vistoEmMs > 25000)
+            s.append("\n📡 Sinal fraco agora: mostrando a última posição que chegou.");
         if (a.solo) s.append("\nEstá no solo.");
         else if (a.altM >= 0) s.append("\nAltura ").append(fmt(a.altM, 0)).append(" m (")
                 .append(fmt(a.altM / 0.3048, 0)).append(" pés)");
