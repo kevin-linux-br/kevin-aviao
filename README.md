@@ -131,3 +131,11 @@ a comunidade melhorar junto.
 
 [MIT](LICENSE). Os dados de voo pertencem às fontes citadas acima, nas
 licenças delas.
+
+## English / Español
+
+Kevin Avião is a free, ad-free Android flight radar app: live planes near you on a compass radar, with distance, altitude, speed, airline, aircraft model and probable route. Live ADS-B flight tracker for plane spotting — hear a plane overhead, open the app and find out which flight it is.
+
+Kevin Avião es una aplicación Android gratuita y sin anuncios para ver aviones en vivo cerca de ti: radar de vuelos con distancia, altura, velocidad, compañía, modelo y ruta probable. Rastreador de vuelos ADS-B en tiempo real.
+
+Keywords: flight radar, live flight tracker, plane tracker, ADS-B, aircraft radar, plane spotting, radar de vuelos, aviones en vivo.
