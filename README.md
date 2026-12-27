@@ -13,6 +13,15 @@ aeroporto de destino, que horas são agora na origem e no destino, e até
 
 **Versão atual: 2.33** (Android 8.0 / API 26 ou mais novo).
 
+## Telas
+
+<p>
+  <img src="docs/telas/radar-pt-233.svg" alt="Radar em português com aviões ao vivo e nomes dos voos" width="220">
+  <img src="docs/telas/painel-tam-pt-233.svg" alt="Painel de informações de um voo da LATAM sobre o radar" width="220">
+  <img src="docs/telas/lista-en-233.svg" alt="Lista de aviões próximos em inglês" width="220">
+  <img src="docs/telas/radar-es-233.svg" alt="Radar em espanhol com aviões ao vivo" width="220">
+</p>
+
 ## Como funciona
 
 - Ao abrir, o aplicativo volta direto para a **sua posição** (a permissão de
@@ -167,6 +176,11 @@ from public sources (OpenSky, adsb.lol, adsb.fi). No account, no ads, no
 tracking; your position is never saved. Not for navigation or flight
 safety. Code is MIT-licensed; data remains under each source's own terms.
 
+Screenshots: [live radar in Portuguese](docs/telas/radar-pt-233.svg),
+[flight information panel](docs/telas/painel-tam-pt-233.svg),
+[nearby planes list in English](docs/telas/lista-en-233.svg) and
+[live radar in Spanish](docs/telas/radar-es-233.svg).
+
 Keywords: flight radar, live flight tracker, plane tracker, ADS-B,
 aircraft radar, plane spotting, planes overhead, flight tracker app,
 aviation radar, nearby flights.
@@ -184,6 +198,11 @@ ADS-B en vivo cada 10 segundos de fuentes públicas (OpenSky, adsb.lol,
 adsb.fi). Sin cuenta, sin anuncios y sin rastreo; tu posición nunca se
 guarda. No sirve para navegación ni seguridad de vuelo. Código con
 licencia MIT; los datos siguen bajo los términos de cada fuente.
+
+Capturas: [radar en vivo en portugués](docs/telas/radar-pt-233.svg),
+[panel de información de un vuelo](docs/telas/painel-tam-pt-233.svg),
+[lista de aviones cercanos en inglés](docs/telas/lista-en-233.svg) y
+[radar en vivo en español](docs/telas/radar-es-233.svg).
 
 Palabras clave: radar de vuelos, aviones en vivo, rastreador de vuelos,
 ADS-B, radar de aviones, vuelos cercanos, avión que pasa.
